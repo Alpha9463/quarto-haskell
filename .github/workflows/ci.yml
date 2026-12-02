@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: 1.9.38
+
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: "9.12"
+
+      - name: Unit tests
+        run: |
+          deno="$(dirname "$(readlink -f "$(command -v quarto)")")/tools/x86_64/deno"
+          "$deno" test --allow-run --allow-read --allow-write tests/
+
+      - name: Committed bundle matches the source
+        run: |
+          quarto call build-ts-extension src/haskell.ts
+          git diff --exit-code _extensions/
+
+      - name: Render the example
+        run: quarto render example.qmd --to gfm
