@@ -5,3 +5,10 @@
 /example_files/
 *.quarto_ipynb
 .DS_Store
+/interleave.html
+/interleave.md
+/interleave.ipynb
+/interleave.pdf
+/interleave_files/
+/example.ipynb
+/example.pdf

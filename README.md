@@ -66,6 +66,38 @@ main = putStrLn "Hello from runghc"
 
 Cell options use Haskell's comment syntax, `--|`.
 
+### Output next to the code that produced it
+
+In `ghci` mode, each result appears directly under the line that produced it,
+as it would in GHCi:
+
+````markdown
+```{haskell}
+xs = [1 .. 5]
+sum xs
+map (* 2) xs
+```
+````
+
+renders as `xs = [1 .. 5]` and `sum xs`, then `15`, then `map (* 2) xs`, then
+`[2,4,6,8,10]`. Lines with no output, such as definitions, stay with the code
+that follows them. An error appears under the line that caused it.
+
+To show all of a cell's output at the end instead, set `results: hold` on the
+cell, or for the whole document:
+
+```yaml
+execute:
+  results: hold
+```
+
+Output is also kept at the end of the cell when the cell sets `echo: false`,
+`output: false` or `echo: fenced`, when it is a code listing (`lst-label`),
+when `code-line-numbers` highlights specific lines, when `output-location` is
+set (as in slides), and when rendering to `ipynb`. `runghc` cells always show
+their output at the end. With `code-fold`, each piece of code folds
+separately.
+
 ### Multi-line definitions in GHCi mode
 
 GHCi reads its input one line at a time. The engine joins lines that belong
@@ -116,6 +148,7 @@ example:
 | `output: false` | Run the code but hide its output. |
 | `warning: false` | Hide GHC warnings. |
 | `error: true` | Show errors in the document instead of stopping the render. |
+| `results: hold` | Show all of a cell's output at the end of the cell. |
 
 By default, a compile error or an uncaught exception stops the render and
 reports the cell that failed.

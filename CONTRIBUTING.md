@@ -53,6 +53,10 @@ The tests in `tests/ghc.test.ts` that start with `ghc:` run real GHC, and
 are skipped when GHC is not installed. Add a case there for any Haskell input
 the engine mishandles.
 
+`interleave.qmd` covers how `ghci` output is placed next to its code,
+with each standard cell option. If you change that, render it to `html`, `gfm`,
+`ipynb` and `typst` and check each numbered case.
+
 When you fix a bug, add a test that fails without the fix. Behaviour that
 depends on Quarto itself (cell options, rendering) is best covered by a case
 in `example.qmd`.

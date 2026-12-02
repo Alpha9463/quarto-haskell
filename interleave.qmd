@@ -1,0 +1,161 @@
+---
+title: "Interleaving acceptance test"
+# Render to html, gfm, ipynb and typst and check each numbered case by eye.
+engine: haskell
+---
+
+## 1. Several expressions: each output under its own line
+
+```{haskell}
+xs = [1 .. 5]
+sum xs
+map (* 2) xs
+length xs
+```
+
+## 2. Declarations produce no output and join the code that follows
+
+```{haskell}
+square :: Int -> Int
+square x = x * x
+
+cube :: Int -> Int
+cube x = x * square x
+map cube xs
+```
+
+## 3. Comments stay above the line they describe
+
+```{haskell}
+-- the total
+sum (map square xs)
+-- the largest
+maximum xs
+```
+
+## 4. `results: hold` puts all output at the end of the cell
+
+```{haskell}
+--| results: hold
+sum xs
+product xs
+```
+
+## 5. `echo: false` shows outputs only
+
+```{haskell}
+--| echo: false
+sum xs
+product xs
+```
+
+## 6. `output: false` shows code only
+
+```{haskell}
+--| output: false
+sum xs
+product xs
+```
+
+## 7. `warning: false` hides the warning but keeps results
+
+```{haskell}
+--| warning: false
+head [10, 20]
+last [10, 20]
+```
+
+## 8. `error: true`: the error appears under the failing line, later lines still run
+
+```{haskell}
+--| error: true
+sum xs
+undefinedName + 1
+product xs
+```
+
+## 9. `code-fold: true`
+
+```{haskell}
+--| code-fold: true
+sum xs
+product xs
+```
+
+## 10. Code listing cross-reference
+
+```{haskell}
+--| lst-label: lst-squares
+--| lst-cap: Squares of the list
+map square xs
+sum (map square xs)
+```
+
+See @lst-squares.
+
+## 11. `code-line-numbers: true`
+
+```{haskell}
+--| code-line-numbers: true
+sum xs
+product xs
+```
+
+## 12. `eval: false`
+
+```{haskell}
+--| eval: false
+sum xs
+product xs
+```
+
+## 13. `include: false` (runs, shows nothing; `hidden` is defined later)
+
+```{haskell}
+--| include: false
+hidden = 42
+hidden
+```
+
+```{haskell}
+hidden + 1
+```
+
+## 14. A single-chunk cell looks the same as before
+
+```{haskell}
+sum xs
+```
+
+## 15. A cell with only a comment
+
+```{haskell}
+-- nothing to run here
+```
+
+## 16. `classes`
+
+```{haskell}
+--| classes: special
+sum xs
+product xs
+```
+
+## 17. `runghc` cells are not interleaved
+
+```{haskell}
+--| mode: runghc
+main :: IO ()
+main = do
+  print 1
+  print 2
+```
+
+## 18. Output without a trailing newline, and a multi-line expression
+
+```{haskell}
+putStr "no newline"
+case 3 of
+  3 -> "three"
+  _ -> "other"
+```

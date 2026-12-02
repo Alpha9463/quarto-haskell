@@ -11,5 +11,7 @@ All notable changes to this project are documented here. The format follows
 - `haskell` execution engine for Quarto 1.9+.
 - `ghci` mode (default): all GHCi cells in a document share one session.
 - `runghc` mode: a cell is run as a complete program with `main`.
+- In `ghci` mode, each result is shown directly under the code that produced
+  it; `results: hold` shows all output at the end of the cell instead.
 - Standard Quarto cell options (`eval`, `echo`, `output`, `warning`, `error`)
   and `freeze` support.

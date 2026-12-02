@@ -32,5 +32,9 @@ jobs:
           quarto call build-ts-extension src/haskell.ts
           git diff --exit-code _extensions/
 
-      - name: Render the example
-        run: quarto render example.qmd --to gfm
+      - name: Render the example and the interleaving test document
+        run: |
+          quarto render example.qmd --to gfm
+          for format in html gfm ipynb typst; do
+            quarto render interleave.qmd --to "$format"
+          done
