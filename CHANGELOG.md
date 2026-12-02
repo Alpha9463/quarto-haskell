@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
+First release.
+
 ### Added
 
 - `haskell` execution engine for Quarto 1.9+.
@@ -15,3 +19,6 @@ All notable changes to this project are documented here. The format follows
   it; `results: hold` shows all output at the end of the cell instead.
 - Standard Quarto cell options (`eval`, `echo`, `output`, `warning`, `error`)
   and `freeze` support.
+
+[Unreleased]: https://github.com/Alpha9463/quarto-haskell/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Alpha9463/quarto-haskell/releases/tag/v0.1.0
