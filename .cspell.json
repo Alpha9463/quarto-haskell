@@ -1,0 +1,16 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "words": [
+    "ename",
+    "evalue",
+    "ghci",
+    "ghcup",
+    "kernelspec",
+    "nbformat",
+    "newtype",
+    "pandoc",
+    "runghc",
+    "typst"
+  ]
+}

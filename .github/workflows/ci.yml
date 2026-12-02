@@ -22,9 +22,11 @@ jobs:
         with:
           ghc-version: "9.12"
 
-      - name: Unit tests
+      - name: Lint, format check and unit tests
         run: |
           deno="$(dirname "$(readlink -f "$(command -v quarto)")")/tools/x86_64/deno"
+          "$deno" lint src tests
+          "$deno" fmt --check src tests
           "$deno" test --allow-run --allow-read --allow-write tests/
 
       - name: Committed bundle matches the source

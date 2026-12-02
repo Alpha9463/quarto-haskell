@@ -44,6 +44,9 @@ Run the unit tests with the Deno that ships with Quarto:
 "$(dirname "$(readlink -f "$(command -v quarto)")")/tools/$(uname -m | sed 's/arm64/aarch64/')/deno" test --allow-run --allow-read --allow-write tests/
 ```
 
+Lint and format the TypeScript with the same Deno (`deno lint src tests` and
+`deno fmt src tests`); CI fails if either reports a problem.
+
 Then render the example document and check its output:
 
 ```bash
