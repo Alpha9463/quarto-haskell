@@ -1,1 +1,7 @@
 /.quarto/
+/_freeze/
+/example.html
+/example.md
+/example_files/
+*.quarto_ipynb
+.DS_Store

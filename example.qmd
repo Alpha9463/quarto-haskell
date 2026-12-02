@@ -1,31 +1,66 @@
 ---
-title: "Haskell Example"
+title: "Haskell in Quarto"
 engine: haskell
 ---
 
-## Example Content
+## GHCi mode (the default)
 
-This demonstrates the `haskell` engine processing cells with the `haskell` language.
-
-```{haskell}
-# This cell will be processed by the haskell engine
-print("Hello from haskell engine!")
-```
-
-## Other Engines
-
-Currently there can only be one execution engine. 
-So this python code won't execute:
-
-```{python}
-print("Hello from Python!")
-```
-
-## More Example Cells
+Every `ghci` cell in a document shares one GHCi session, so definitions carry
+over from one cell to the next.
 
 ```{haskell}
-# Another example cell
-x = 42
-print(f"The answer is {x}")
+let xs = [1 .. 10]
+sum xs
+map (* 2) xs
 ```
 
+Functions can span several lines. A type signature and its equations are sent
+to GHCi together.
+
+```{haskell}
+factorial :: Integer -> Integer
+factorial 0 = 1
+factorial n = n * factorial (n - 1)
+
+factorial 20
+```
+
+```{haskell}
+-- `xs` and `factorial` are still in scope
+map factorial (take 3 xs)
+```
+
+## runghc mode
+
+A `runghc` cell is a complete program with a `main`, run on its own.
+
+```{haskell}
+--| mode: runghc
+import Data.List (sortOn)
+
+main :: IO ()
+main = mapM_ print (sortOn negate [3, 1, 2 :: Int])
+```
+
+## Errors
+
+Errors stop the render unless the cell sets `error: true`.
+
+```{haskell}
+--| error: true
+head ([] :: [Int])
+```
+
+## Cell options
+
+Standard Quarto cell options such as `echo` and `eval` work as usual.
+
+```{haskell}
+--| echo: false
+"this output is shown without its code"
+```
+
+```{haskell}
+--| eval: false
+this code is shown but never run
+```
