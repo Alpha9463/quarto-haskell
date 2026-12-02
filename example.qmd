@@ -1,0 +1,31 @@
+---
+title: "Haskell Example"
+engine: haskell
+---
+
+## Example Content
+
+This demonstrates the `haskell` engine processing cells with the `haskell` language.
+
+```{haskell}
+# This cell will be processed by the haskell engine
+print("Hello from haskell engine!")
+```
+
+## Other Engines
+
+Currently there can only be one execution engine. 
+So this python code won't execute:
+
+```{python}
+print("Hello from Python!")
+```
+
+## More Example Cells
+
+```{haskell}
+# Another example cell
+x = 42
+print(f"The answer is {x}")
+```
+
