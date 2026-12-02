@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
   type ChunkResult,

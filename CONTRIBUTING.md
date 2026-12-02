@@ -16,12 +16,13 @@ Open an issue and include:
 You need Quarto 1.9 or later and GHC (`ghci` and `runghc` on your `PATH`).
 Quarto bundles Deno, so nothing else is required.
 
-```
-src/haskell.ts                  the engine: talks to Quarto and runs GHC
+```text
+src/haskell.ts                  the engine's Quarto side: cell options, rendering
 src/ghc.ts                      runs GHCi and runghc, and groups GHCi input (tested)
 tests/                          unit tests
 _extensions/haskell/haskell.js  the bundled engine that `quarto add` installs
 example.qmd                     a document that exercises every feature
+interleave.qmd                  checks output placement with each cell option
 ```
 
 ### Build
