@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
+  ghciChunks,
   ghciScript,
   hasGhciError,
   runGhci,
@@ -98,7 +99,7 @@ Deno.test("a comment between declarations does not split them", () => {
 Deno.test("{- in a string or line comment does not start a block comment", () => {
   assertEquals(
     toGhciInput('putStrLn "{-"\n-- {- not a comment\n1 + 1\n2 + 2'),
-    ':{\nputStrLn "{-"\n-- {- not a comment\n:}\n1 + 1\n2 + 2',
+    'putStrLn "{-"\n:{\n-- {- not a comment\n1 + 1\n:}\n2 + 2',
   );
 });
 
@@ -115,8 +116,45 @@ Deno.test("an unclosed user :{ block is closed at the end of the cell", () => {
 
 // --- script and output -------------------------------------------------------
 
-Deno.test("script ends each cell with stdout and stderr markers", () => {
-  const script = ghciScript(["1 + 1", "2 + 2"], "<<<M>>>");
+Deno.test("chunks cover every line of the cell, in order", () => {
+  const code = [
+    "",
+    "-- squares",
+    "square :: Int -> Int",
+    "square x = x * x",
+    "",
+    "square 3",
+    "",
+    "map square [1, 2]",
+  ].join("\n");
+  assertEquals(ghciChunks(code), [
+    {
+      code: "-- squares\nsquare :: Int -> Int\nsquare x = x * x",
+      input: ":{\n-- squares\nsquare :: Int -> Int\nsquare x = x * x\n:}",
+    },
+    { code: "square 3", input: "square 3" },
+    { code: "map square [1, 2]", input: "map square [1, 2]" },
+  ]);
+});
+
+Deno.test("comments go with the code after them; trailing ones need no input", () => {
+  assertEquals(ghciChunks("sum [1]\n-- doubled\nmap (* 2) [1]\n-- the end"), [
+    { code: "sum [1]", input: "sum [1]" },
+    {
+      code: "-- doubled\nmap (* 2) [1]\n-- the end",
+      input: ":{\n-- doubled\nmap (* 2) [1]\n:}",
+    },
+  ]);
+  assertEquals(ghciChunks("-- only a comment"), [
+    { code: "-- only a comment", input: "" },
+  ]);
+});
+
+Deno.test("script ends each chunk with stdout and stderr markers", () => {
+  const script = ghciScript(
+    [{ code: "1 + 1", input: "1 + 1" }, { code: "2 + 2", input: "2 + 2" }],
+    "<<<M>>>",
+  );
   assertEquals(script.split('System.IO.hPutStrLn System.IO.stdout "<<<M>>>"').length, 3);
   assertEquals(script.split('System.IO.hPutStrLn System.IO.stderr "<<<M>>>"').length, 3);
   assert(script.startsWith(':set prompt ""\n'));
@@ -222,24 +260,42 @@ const kGhciCases: { name: string; cell: string; expected: string }[] = [
 
 for (const { name, cell, expected } of kGhciCases) {
   ghcTest(name, async (dir) => {
-    const [result] = await runGhci([cell], dir, dir);
-    assertEquals(result.stderr, "");
-    assertEquals(result.stdout, expected);
+    const [chunks] = await runGhci([cell], dir, dir);
+    assertEquals(chunks.map((c) => c.stderr).join(""), "");
+    assertEquals(chunks.map((c) => c.stdout).join(""), expected);
   });
 }
 
 ghcTest("state carries between cells, and getLine cannot eat the script", async (dir) => {
-  const results = await runGhci(["let x = 41", "name <- getLine", "x + 1"], dir, dir);
+  const results = (await runGhci(["let x = 41", "name <- getLine", "x + 1"], dir, dir))
+    .map(([chunk]) => chunk);
   assertEquals(results.map((r) => r.stdout), ["", "", "42\n"]);
   assert(results[1].failed && results[1].stderr.includes("end of file"));
   assert(!results[2].failed);
 });
 
 ghcTest("cells after :quit are reported as failed", async (dir) => {
-  const results = await runGhci(['"first"', ":quit", '"third"'], dir, dir);
-  assertEquals(results[0], { stdout: '"first"\n', stderr: "", failed: false });
+  const results = (await runGhci(['"first"', ":quit", '"third"'], dir, dir))
+    .map(([chunk]) => chunk);
+  assertEquals(results[0], {
+    code: '"first"',
+    stdout: '"first"\n',
+    stderr: "",
+    failed: false,
+  });
   assert(results[1].failed && results[2].failed);
-  assert(results[2].stderr.includes("GHCi exited before this cell finished"));
+  assert(results[2].stderr.includes("GHCi exited before this code finished"));
+});
+
+ghcTest("output is split per chunk within a cell", async (dir) => {
+  const [chunks] = await runGhci(
+    ["xs = [1, 2, 3]\nsum xs\nhead []\nmap (* 2) xs"],
+    dir,
+    dir,
+  );
+  assertEquals(chunks.map((c) => c.code), ["xs = [1, 2, 3]", "sum xs", "head []", "map (* 2) xs"]);
+  assertEquals(chunks.map((c) => c.stdout), ["", "6\n", "", "[2,4,6]\n"]);
+  assertEquals(chunks.map((c) => c.failed), [false, false, true, false]);
 });
 
 ghcTest("runghc shows the program as Main.hs and reports bare exit codes", async (dir) => {

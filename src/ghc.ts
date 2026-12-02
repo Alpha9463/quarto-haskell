@@ -6,11 +6,26 @@
  * Nothing here depends on Quarto, so it can be tested on its own.
  */
 
-/** What one cell printed, and whether it failed. */
+/** What one cell (or one chunk of a cell) printed, and whether it failed. */
 export interface CellResult {
   stdout: string;
   stderr: string;
   failed: boolean;
+}
+
+/**
+ * One chunk of a GHCi cell: a statement, or a run of declarations, that GHCi
+ * runs as a unit. `code` is the cell's source text for it, including any blank
+ * and comment lines up to the next chunk; `input` is what GHCi is sent.
+ */
+export interface GhciChunk {
+  code: string;
+  input: string;
+}
+
+/** A chunk with what it printed. */
+export interface ChunkResult extends CellResult {
+  code: string;
 }
 
 // --- Lexing ------------------------------------------------------------------
@@ -133,54 +148,62 @@ function isCommentOnly(text: string): boolean {
     .trim() === "";
 }
 
-/** Split a cell into top-level statements, and whether each is raw GHCi input. */
-function statements(code: string): { text: string; raw: boolean }[] {
-  const result: { lines: string[]; raw: boolean }[] = [];
+/**
+ * Split a cell into top-level statements: each one's text, the line it starts
+ * on, and whether it is raw GHCi input.
+ */
+function statements(
+  code: string,
+): { text: string; start: number; raw: boolean }[] {
+  const result: { lines: string[]; start: number; raw: boolean }[] = [];
   let inUserBlock = false;
   const lexState = { comment: 0 };
-  for (const line of code.split("\n")) {
+  code.split("\n").forEach((line, lineIndex) => {
     const trimmed = line.trim();
     const current = result[result.length - 1];
     if (inUserBlock) {
       current.lines.push(line);
       inUserBlock = trimmed !== ":}";
-      continue;
+      return;
     }
     if (trimmed === ":{") {
       // The user's own `:{ ... :}` block is passed through as written.
-      result.push({ lines: [line], raw: true });
+      result.push({ lines: [line], start: lineIndex, raw: true });
       inUserBlock = true;
-      continue;
+      return;
     }
     const inComment = lexState.comment > 0;
     for (const _ of tokens(line, lexState)); // track block comments
-    if (current && !current.raw && (inComment || /^(\s|--|$)/.test(line))) {
-      // Indented, blank, comment and block-comment lines continue a statement.
+    if (current && !current.raw && (inComment || /^(\s|$)/.test(line))) {
+      // Indented, blank and block-comment lines continue a statement.
       current.lines.push(line);
     } else {
-      result.push({ lines: [line], raw: false });
+      result.push({ lines: [line], start: lineIndex, raw: false });
     }
-  }
+  });
   // Close a user block the cell left open, so it cannot swallow what follows.
   if (inUserBlock) result[result.length - 1].lines.push(":}");
-  return result.map(({ lines, raw }) => ({
+  return result.map(({ lines, start, raw }) => ({
     text: lines.join("\n").replace(/\s+$/, ""),
+    start,
     raw,
   }));
 }
 
 /**
- * Convert one cell's Haskell code into input GHCi accepts.
+ * Split one cell's Haskell code into chunks GHCi runs as units.
  *
- * A statement starts at every non-blank line in column 0; indented, blank and
- * comment lines continue it. Consecutive declarations are sent together in one
+ * A statement starts at every non-blank line in column 0; indented and blank
+ * lines continue it. Comments go with the code that follows them. Consecutive declarations are sent together in one
  * `:{ ... :}` block, as in a source file, so signatures, equations, guards and
  * mutually recursive functions stay together. A type signature joins them only
  * if a declaration follows; otherwise it is run, like `maxBound :: Int`. Other
  * statements are sent on their own. The user's own `:{ ... :}` blocks are
  * passed through unchanged.
+ *
+ * The chunks' `code` covers every line of the cell, in order.
  */
-export function toGhciInput(code: string): string {
+export function ghciChunks(code: string): GhciChunk[] {
   const parts = statements(code).filter(({ text }) => text !== "");
   const kinds = parts.map(({ text, raw }): Kind | "raw" | "comment" =>
     raw ? "raw" : isCommentOnly(text) ? "comment" : statementKind(text)
@@ -194,27 +217,61 @@ export function toGhciInput(code: string): string {
     return false;
   };
 
-  const chunks: string[] = [];
-  let declarations: string[] = [];
+  // Each chunk's GHCi input and the cell line it starts on.
+  const chunks: { input: string; start: number }[] = [];
+  let declarations: { text: string; start: number }[] = [];
+  let comments: { text: string; start: number }[] = [];
   const flush = () => {
-    if (declarations.length > 0) chunks.push(block(declarations.join("\n")));
+    if (declarations.length > 0) {
+      chunks.push({
+        input: block(declarations.map((d) => d.text).join("\n")),
+        start: declarations[0].start,
+      });
+    }
     declarations = [];
   };
-  parts.forEach(({ text }, i) => {
+  parts.forEach((part, i) => {
     const kind = kinds[i];
-    const joins = kind === "declaration" ||
-      (kind === "signature" && declarationFollows(i)) ||
-      // A comment between declarations must not split them apart.
-      (kind === "comment" && declarations.length > 0);
-    if (joins) {
-      declarations.push(text);
+    if (kind === "comment") {
+      // Held until the next statement, which the comment introduces.
+      comments.push(part);
+      return;
+    }
+    if (kind === "declaration" || (kind === "signature" && declarationFollows(i))) {
+      declarations.push(...comments, part);
     } else {
       flush();
-      chunks.push(kind === "raw" ? text : block(text));
+      const text = [...comments, part].map((p) => p.text).join("\n");
+      chunks.push({
+        input: kind === "raw" && !comments.length ? text : block(text),
+        start: (comments[0] ?? part).start,
+      });
     }
+    comments = [];
   });
   flush();
-  return chunks.join("\n");
+  // Trailing comments need no GHCi input (their lines still show with the
+  // chunk before them), unless the cell is nothing but comments.
+  if (chunks.length === 0 && comments.length > 0) {
+    chunks.push({ input: "", start: comments[0].start });
+  }
+
+  // Give each chunk the source lines up to the next chunk; the first chunk
+  // also takes any lines before it.
+  const lines = code.split("\n");
+  return chunks.map(({ input }, i) => ({
+    code: lines
+      .slice(i === 0 ? 0 : chunks[i].start, chunks[i + 1]?.start)
+      .join("\n")
+      .replace(/^\s*\n/, "")
+      .trimEnd(),
+    input,
+  }));
+}
+
+/** One cell's code as GHCi input. */
+export function toGhciInput(code: string): string {
+  return ghciChunks(code).map((chunk) => chunk.input).join("\n");
 }
 
 /** Wrap multi-line input in `:{ ... :}`; single lines go to GHCi as they are. */
@@ -225,15 +282,15 @@ function block(text: string): string {
 // --- The GHCi script and its output -------------------------------------------
 
 /**
- * Build a GHCi script for a document: prompt suppression, then each cell
- * followed by a marker line on both stdout and stderr so output can be split.
+ * Build a GHCi script: prompt suppression, then each chunk followed by a
+ * marker line on both stdout and stderr so output can be split per chunk.
  */
-export function ghciScript(cells: string[], marker: string): string {
+export function ghciScript(chunks: GhciChunk[], marker: string): string {
   const quoted = JSON.stringify(marker);
   const lines = [':set prompt ""', ':set prompt-cont ""'];
-  for (const cell of cells) {
+  for (const chunk of chunks) {
     lines.push(
-      toGhciInput(cell),
+      chunk.input,
       `System.IO.hPutStrLn System.IO.stdout ${quoted}`,
       `System.IO.hPutStrLn System.IO.stderr ${quoted}`,
     );
@@ -242,7 +299,7 @@ export function ghciScript(cells: string[], marker: string): string {
 }
 
 /**
- * Split one output stream into `count` per-cell pieces. Pieces for cells GHCi
+ * Split one output stream into `count` per-chunk pieces. Pieces for chunks GHCi
  * never reached (it crashed or exited early) come back empty.
  */
 export function splitOutput(
@@ -290,34 +347,41 @@ async function run(
 
 /**
  * Run cells in one GHCi session, so definitions carry from cell to cell.
+ * Returns, for each cell, what each of its chunks printed.
  * `tempDir` holds the generated script; `cwd` is where the code runs.
  */
 export async function runGhci(
   cells: string[],
   cwd: string,
   tempDir: string,
-): Promise<CellResult[]> {
-  if (cells.length === 0) return [];
+): Promise<ChunkResult[][]> {
+  const cellChunks = cells.map(ghciChunks);
+  const chunks = cellChunks.flat();
+  if (chunks.length === 0) return cellChunks.map(() => []);
   const marker = `<<<quarto-haskell-${crypto.randomUUID()}>>>`;
   // The script is a file, not stdin, so code that reads stdin cannot eat it.
   const script = await Deno.makeTempFile({ dir: tempDir, suffix: ".ghci" });
-  await Deno.writeTextFile(script, ghciScript(cells, marker));
+  await Deno.writeTextFile(script, ghciScript(chunks, marker));
   const { stdout, stderr } = await run(
     "ghci",
     ["-ignore-dot-ghci", "-v0", "-ghci-script", script],
     cwd,
   );
   const finished = stdout.split(marker + "\n").length - 1;
-  const outs = splitOutput(stdout, marker, cells.length);
-  const errs = splitOutput(stderr, marker, cells.length);
-  return outs.map((out, i) => {
+  const outs = splitOutput(stdout, marker, chunks.length);
+  const errs = splitOutput(stderr, marker, chunks.length);
+  const results: ChunkResult[] = chunks.map(({ code }, i) => {
     if (i >= finished) {
-      // GHCi quit (`:quit`, or a crash) before reaching the end of this cell.
-      const err = `${errs[i]}GHCi exited before this cell finished.\n`;
-      return { stdout: out, stderr: err, failed: true };
+      // GHCi quit (`:quit`, or a crash) before reaching the end of this chunk.
+      const err = `${errs[i]}GHCi exited before this code finished.\n`;
+      return { code, stdout: outs[i], stderr: err, failed: true };
     }
-    return { stdout: out, stderr: errs[i], failed: hasGhciError(errs[i]) };
+    const failed = hasGhciError(errs[i]);
+    return { code, stdout: outs[i], stderr: errs[i], failed };
   });
+  // Regroup the flat chunk results by cell.
+  let next = 0;
+  return cellChunks.map((c) => results.slice(next, next += c.length));
 }
 
 /** Run one cell as a complete program with runghc. */

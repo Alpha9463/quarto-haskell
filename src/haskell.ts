@@ -29,7 +29,12 @@ import type {
   QuartoMdCell,
 } from "@quarto/types";
 
-import { type CellResult, runGhci, runRunghc } from "./ghc.ts";
+import {
+  type CellResult,
+  type ChunkResult,
+  runGhci,
+  runRunghc,
+} from "./ghc.ts";
 
 let quarto: QuartoAPI;
 
@@ -162,7 +167,7 @@ async function execute(options: ExecuteOptions): Promise<ExecuteResult> {
   let executionCount = 0;
   for (const haskellCell of toRun) {
     const result = haskellCell.mode === "ghci"
-      ? ghciResults[ghciIndex++]
+      ? joinChunks(ghciResults[ghciIndex++])
       : await runRunghc(
         haskellCell.cell.source.value,
         options.cwd,
@@ -173,6 +178,15 @@ async function execute(options: ExecuteOptions): Promise<ExecuteResult> {
   }
 
   return await renderNotebook(nb, options);
+}
+
+/** One cell's result from the results of its chunks. */
+function joinChunks(chunks: ChunkResult[]): CellResult {
+  return {
+    stdout: chunks.map((c) => c.stdout).join(""),
+    stderr: chunks.map((c) => c.stderr).join(""),
+    failed: chunks.some((c) => c.failed),
+  };
 }
 
 /** Split text into notebook source lines, each keeping its newline. */

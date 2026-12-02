@@ -105,44 +105,47 @@ function statements(code) {
   const lexState = {
     comment: 0
   };
-  for (const line of code.split("\n")) {
+  code.split("\n").forEach((line, lineIndex) => {
     const trimmed = line.trim();
     const current = result[result.length - 1];
     if (inUserBlock) {
       current.lines.push(line);
       inUserBlock = trimmed !== ":}";
-      continue;
+      return;
     }
     if (trimmed === ":{") {
       result.push({
         lines: [
           line
         ],
+        start: lineIndex,
         raw: true
       });
       inUserBlock = true;
-      continue;
+      return;
     }
     const inComment = lexState.comment > 0;
     for (const _ of tokens(line, lexState)) ;
-    if (current && !current.raw && (inComment || /^(\s|--|$)/.test(line))) {
+    if (current && !current.raw && (inComment || /^(\s|$)/.test(line))) {
       current.lines.push(line);
     } else {
       result.push({
         lines: [
           line
         ],
+        start: lineIndex,
         raw: false
       });
     }
-  }
+  });
   if (inUserBlock) result[result.length - 1].lines.push(":}");
-  return result.map(({ lines, raw }) => ({
+  return result.map(({ lines, start, raw }) => ({
     text: lines.join("\n").replace(/\s+$/, ""),
+    start,
     raw
   }));
 }
-function toGhciInput(code) {
+function ghciChunks(code) {
   const parts = statements(code).filter(({ text }) => text !== "");
   const kinds = parts.map(({ text, raw }) => raw ? "raw" : isCommentOnly(text) ? "comment" : statementKind(text));
   const declarationFollows = (i) => {
@@ -154,37 +157,63 @@ function toGhciInput(code) {
   };
   const chunks = [];
   let declarations = [];
+  let comments = [];
   const flush = () => {
-    if (declarations.length > 0) chunks.push(block(declarations.join("\n")));
+    if (declarations.length > 0) {
+      chunks.push({
+        input: block(declarations.map((d) => d.text).join("\n")),
+        start: declarations[0].start
+      });
+    }
     declarations = [];
   };
-  parts.forEach(({ text }, i) => {
+  parts.forEach((part, i) => {
     const kind = kinds[i];
-    const joins = kind === "declaration" || kind === "signature" && declarationFollows(i) || // A comment between declarations must not split them apart.
-    kind === "comment" && declarations.length > 0;
-    if (joins) {
-      declarations.push(text);
+    if (kind === "comment") {
+      comments.push(part);
+      return;
+    }
+    if (kind === "declaration" || kind === "signature" && declarationFollows(i)) {
+      declarations.push(...comments, part);
     } else {
       flush();
-      chunks.push(kind === "raw" ? text : block(text));
+      const text = [
+        ...comments,
+        part
+      ].map((p) => p.text).join("\n");
+      chunks.push({
+        input: kind === "raw" && !comments.length ? text : block(text),
+        start: (comments[0] ?? part).start
+      });
     }
+    comments = [];
   });
   flush();
-  return chunks.join("\n");
+  if (chunks.length === 0 && comments.length > 0) {
+    chunks.push({
+      input: "",
+      start: comments[0].start
+    });
+  }
+  const lines = code.split("\n");
+  return chunks.map(({ input }, i) => ({
+    code: lines.slice(i === 0 ? 0 : chunks[i].start, chunks[i + 1]?.start).join("\n").replace(/^\s*\n/, "").trimEnd(),
+    input
+  }));
 }
 function block(text) {
   return text.includes("\n") ? `:{
 ${text}
 :}` : text;
 }
-function ghciScript(cells, marker) {
+function ghciScript(chunks, marker) {
   const quoted = JSON.stringify(marker);
   const lines = [
     ':set prompt ""',
     ':set prompt-cont ""'
   ];
-  for (const cell of cells) {
-    lines.push(toGhciInput(cell), `System.IO.hPutStrLn System.IO.stdout ${quoted}`, `System.IO.hPutStrLn System.IO.stderr ${quoted}`);
+  for (const chunk of chunks) {
+    lines.push(chunk.input, `System.IO.hPutStrLn System.IO.stdout ${quoted}`, `System.IO.hPutStrLn System.IO.stderr ${quoted}`);
   }
   return lines.join("\n") + "\n";
 }
@@ -220,13 +249,15 @@ async function run(cmd, args, cwd) {
   };
 }
 async function runGhci(cells, cwd, tempDir) {
-  if (cells.length === 0) return [];
+  const cellChunks = cells.map(ghciChunks);
+  const chunks = cellChunks.flat();
+  if (chunks.length === 0) return cellChunks.map(() => []);
   const marker = `<<<quarto-haskell-${crypto.randomUUID()}>>>`;
   const script = await Deno.makeTempFile({
     dir: tempDir,
     suffix: ".ghci"
   });
-  await Deno.writeTextFile(script, ghciScript(cells, marker));
+  await Deno.writeTextFile(script, ghciScript(chunks, marker));
   const { stdout, stderr } = await run("ghci", [
     "-ignore-dot-ghci",
     "-v0",
@@ -234,24 +265,29 @@ async function runGhci(cells, cwd, tempDir) {
     script
   ], cwd);
   const finished = stdout.split(marker + "\n").length - 1;
-  const outs = splitOutput(stdout, marker, cells.length);
-  const errs = splitOutput(stderr, marker, cells.length);
-  return outs.map((out, i) => {
+  const outs = splitOutput(stdout, marker, chunks.length);
+  const errs = splitOutput(stderr, marker, chunks.length);
+  const results = chunks.map(({ code }, i) => {
     if (i >= finished) {
-      const err = `${errs[i]}GHCi exited before this cell finished.
+      const err = `${errs[i]}GHCi exited before this code finished.
 `;
       return {
-        stdout: out,
+        code,
+        stdout: outs[i],
         stderr: err,
         failed: true
       };
     }
+    const failed = hasGhciError(errs[i]);
     return {
-      stdout: out,
+      code,
+      stdout: outs[i],
       stderr: errs[i],
-      failed: hasGhciError(errs[i])
+      failed
     };
   });
+  let next = 0;
+  return cellChunks.map((c) => results.slice(next, next += c.length));
 }
 async function runRunghc(code, cwd, tempDir) {
   const file = await Deno.makeTempFile({
@@ -373,11 +409,18 @@ async function execute(options) {
   let ghciIndex = 0;
   let executionCount = 0;
   for (const haskellCell of toRun) {
-    const result = haskellCell.mode === "ghci" ? ghciResults[ghciIndex++] : await runRunghc(haskellCell.cell.source.value, options.cwd, options.tempDir);
+    const result = haskellCell.mode === "ghci" ? joinChunks(ghciResults[ghciIndex++]) : await runRunghc(haskellCell.cell.source.value, options.cwd, options.tempDir);
     haskellCell.nbCell.execution_count = ++executionCount;
     haskellCell.nbCell.outputs = toOutputs(haskellCell, result, options);
   }
   return await renderNotebook(nb, options);
+}
+function joinChunks(chunks) {
+  return {
+    stdout: chunks.map((c) => c.stdout).join(""),
+    stderr: chunks.map((c) => c.stderr).join(""),
+    failed: chunks.some((c) => c.failed)
+  };
 }
 function nbLines(text) {
   return text.split(/(?<=\n)/);
