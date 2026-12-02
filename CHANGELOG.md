@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `haskell` execution engine for Quarto 1.9+.
+- `ghci` mode (default): all GHCi cells in a document share one session.
+- `runghc` mode: a cell is run as a complete program with `main`.
+- Standard Quarto cell options (`eval`, `echo`, `output`, `warning`, `error`)
+  and `freeze` support.
