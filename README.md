@@ -26,7 +26,8 @@ quarto add alpha9463/quarto-haskell
 ```
 
 This installs the extension under `_extensions/`. If you use version control,
-check that directory in.
+check that directory in. To install a specific release, add its tag:
+`quarto add alpha9463/quarto-haskell@v0.1.0`.
 
 ## Using
 
