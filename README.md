@@ -22,7 +22,7 @@ renders as the code followed by its output, `55`.
 ## Installing
 
 ```bash
-quarto add <github-user>/quarto-haskell
+quarto add alpha9463/quarto-haskell
 ```
 
 This installs the extension under `_extensions/`. If you use version control,
@@ -145,7 +145,7 @@ permissions. Only render documents you trust.
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to get
-started, and please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+started.
 
 ## Licence
 

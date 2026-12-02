@@ -1,8 +1,7 @@
 # Contributing
 
 Thanks for helping improve the Haskell engine for Quarto. Bug reports, fixes,
-documentation and ideas are all welcome. Everyone taking part is expected to
-follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+documentation and ideas are all welcome.
 
 ## Reporting a bug
 
