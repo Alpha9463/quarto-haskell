@@ -15,8 +15,9 @@ export interface CellResult {
 
 /**
  * One chunk of a GHCi cell: a statement, or a run of declarations, that GHCi
- * runs as a unit. `code` is the cell's source text for it, including any blank
- * and comment lines up to the next chunk; `input` is what GHCi is sent.
+ * runs as a unit. `code` is the cell's source lines for it, including any blank
+ * lines up to the next chunk, so joining the chunks' `code` with newlines gives
+ * back the cell exactly. `input` is what GHCi is sent.
  */
 export interface GhciChunk {
   code: string;
@@ -262,11 +263,30 @@ export function ghciChunks(code: string): GhciChunk[] {
   return chunks.map(({ input }, i) => ({
     code: lines
       .slice(i === 0 ? 0 : chunks[i].start, chunks[i + 1]?.start)
-      .join("\n")
-      .replace(/^\s*\n/, "")
-      .trimEnd(),
+      .join("\n"),
     input,
   }));
+}
+
+/**
+ * Group a cell's chunk results for showing output next to its code: each
+ * group ends with a chunk that shows something, and chunks that show nothing
+ * (declarations, or warnings when they are hidden) join the group after them.
+ * Trailing chunks that show nothing form a last group of their own, so code
+ * never appears above output it did not produce.
+ */
+export function interleave(
+  chunks: ChunkResult[],
+  showWarnings: boolean,
+): ChunkResult[][] {
+  const groups: ChunkResult[][] = [[]];
+  for (const chunk of chunks) {
+    groups[groups.length - 1].push(chunk);
+    if (chunk.stdout || chunk.failed || (showWarnings && chunk.stderr)) {
+      groups.push([]);
+    }
+  }
+  return groups.filter((group) => group.length > 0);
 }
 
 /** One cell's code as GHCi input. */

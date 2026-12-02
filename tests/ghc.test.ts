@@ -1,8 +1,10 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
+  type ChunkResult,
   ghciChunks,
   ghciScript,
   hasGhciError,
+  interleave,
   runGhci,
   runRunghc,
   splitOutput,
@@ -127,14 +129,16 @@ Deno.test("chunks cover every line of the cell, in order", () => {
     "",
     "map square [1, 2]",
   ].join("\n");
-  assertEquals(ghciChunks(code), [
+  const chunks = ghciChunks(code);
+  assertEquals(chunks, [
     {
-      code: "-- squares\nsquare :: Int -> Int\nsquare x = x * x",
+      code: "\n-- squares\nsquare :: Int -> Int\nsquare x = x * x\n",
       input: ":{\n-- squares\nsquare :: Int -> Int\nsquare x = x * x\n:}",
     },
-    { code: "square 3", input: "square 3" },
+    { code: "square 3\n", input: "square 3" },
     { code: "map square [1, 2]", input: "map square [1, 2]" },
   ]);
+  assertEquals(chunks.map((c) => c.code).join("\n"), code);
 });
 
 Deno.test("comments go with the code after them; trailing ones need no input", () => {
@@ -148,6 +152,29 @@ Deno.test("comments go with the code after them; trailing ones need no input", (
   assertEquals(ghciChunks("-- only a comment"), [
     { code: "-- only a comment", input: "" },
   ]);
+});
+
+Deno.test("interleave ends each group at a chunk that shows something", () => {
+  const chunk = (code: string, out: Partial<ChunkResult> = {}): ChunkResult =>
+    ({ code, stdout: "", stderr: "", failed: false, ...out });
+  const decl = chunk("x = 1");
+  const sum = chunk("sum [x]", { stdout: "1\n" });
+  const warn = chunk("head [x]", { stdout: "1\n", stderr: "warning" });
+  const quiet = chunk("y = 2");
+  const err = chunk("oops", { stderr: "error", failed: true });
+  const warnOnly = chunk("z = head []", { stderr: "warning" });
+  assertEquals(interleave([decl, sum, quiet, err, warn], true), [
+    [decl, sum],
+    [quiet, err],
+    [warn],
+  ]);
+  // Trailing chunks without output form their own last group.
+  assertEquals(interleave([sum, quiet], true), [[sum], [quiet]]);
+  // Nothing shown at all: one group.
+  assertEquals(interleave([decl, quiet], true), [[decl, quiet]]);
+  // A warning only splits the cell when warnings are shown.
+  assertEquals(interleave([warnOnly, sum], true), [[warnOnly], [sum]]);
+  assertEquals(interleave([warnOnly, sum], false), [[warnOnly, sum]]);
 });
 
 Deno.test("script ends each chunk with stdout and stderr markers", () => {
