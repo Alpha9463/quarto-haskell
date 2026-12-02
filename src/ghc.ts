@@ -108,7 +108,8 @@ function* tokens(
 
 type Kind = "declaration" | "signature" | "expression";
 
-const kDeclarationKeywords = /^(data|newtype|type|class|instance|deriving|infix[lr]?)\b/;
+const kDeclarationKeywords =
+  /^(data|newtype|type|class|instance|deriving|infix[lr]?)\b/;
 // Keywords that start a statement GHCi must run on its own.
 const kStatementKeywords = /^(import|let|if|case|do|where|module)\b/;
 // Layout keywords: an `=` or `|` after one of these is inside an expression.
@@ -239,7 +240,9 @@ export function ghciChunks(code: string): GhciChunk[] {
       comments.push(part);
       return;
     }
-    if (kind === "declaration" || (kind === "signature" && declarationFollows(i))) {
+    if (
+      kind === "declaration" || (kind === "signature" && declarationFollows(i))
+    ) {
       declarations.push(...comments, part);
     } else {
       flush();

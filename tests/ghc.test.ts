@@ -70,7 +70,10 @@ Deno.test("expressions, imports and binds are not declarations", () => {
 // --- toGhciInput -------------------------------------------------------------
 
 Deno.test("single-line expressions pass through unchanged", () => {
-  assertEquals(toGhciInput("let xs = [1..10]\nsum xs\n"), "let xs = [1..10]\nsum xs");
+  assertEquals(
+    toGhciInput("let xs = [1..10]\nsum xs\n"),
+    "let xs = [1..10]\nsum xs",
+  );
 });
 
 Deno.test("consecutive declarations are sent as one block", () => {
@@ -156,8 +159,10 @@ Deno.test("comments go with the code after them; trailing ones need no input", (
 });
 
 Deno.test("interleave ends each group at a chunk that shows something", () => {
-  const chunk = (code: string, out: Partial<ChunkResult> = {}): ChunkResult =>
-    ({ code, stdout: "", stderr: "", failed: false, ...out });
+  const chunk = (
+    code: string,
+    out: Partial<ChunkResult> = {},
+  ): ChunkResult => ({ code, stdout: "", stderr: "", failed: false, ...out });
   const decl = chunk("x = 1");
   const sum = chunk("sum [x]", { stdout: "1\n" });
   const warn = chunk("head [x]", { stdout: "1\n", stderr: "warning" });
@@ -183,8 +188,14 @@ Deno.test("script ends each chunk with stdout and stderr markers", () => {
     [{ code: "1 + 1", input: "1 + 1" }, { code: "2 + 2", input: "2 + 2" }],
     "<<<M>>>",
   );
-  assertEquals(script.split('System.IO.hPutStrLn System.IO.stdout "<<<M>>>"').length, 3);
-  assertEquals(script.split('System.IO.hPutStrLn System.IO.stderr "<<<M>>>"').length, 3);
+  assertEquals(
+    script.split('System.IO.hPutStrLn System.IO.stdout "<<<M>>>"').length,
+    3,
+  );
+  assertEquals(
+    script.split('System.IO.hPutStrLn System.IO.stderr "<<<M>>>"').length,
+    3,
+  );
   assert(script.startsWith(':set prompt ""\n'));
 });
 
@@ -196,11 +207,17 @@ Deno.test("output splits per cell, keeping output without a newline", () => {
 });
 
 Deno.test("errors and exceptions are detected, warnings are not", () => {
-  assert(hasGhciError("<interactive>:7:1: error: [GHC-88464]\n    Variable not in scope"));
+  assert(
+    hasGhciError(
+      "<interactive>:7:1: error: [GHC-88464]\n    Variable not in scope",
+    ),
+  );
   assert(hasGhciError("<no location info>: error: [GHC-35235]"));
   assert(hasGhciError("<interactive>: error: [GHCi-54713]"));
   assert(hasGhciError("*** Exception: Prelude.head: empty list"));
-  assert(!hasGhciError("<interactive>:8:1: warning: [GHC-63394] [-Wx-partial]"));
+  assert(
+    !hasGhciError("<interactive>:8:1: warning: [GHC-63394] [-Wx-partial]"),
+  );
 });
 
 // --- against real GHC (skipped when GHC is not installed) --------------------
@@ -226,12 +243,14 @@ function ghcTest(name: string, fn: (dir: string) => Promise<void>) {
 const kGhciCases: { name: string; cell: string; expected: string }[] = [
   {
     name: "guards after a bare first line",
-    cell: 'classify :: Int -> String\nclassify 0 = "zero"\nclassify n\n  | n < 0 = "negative"\n  | otherwise = "positive"\nclassify 0',
+    cell:
+      'classify :: Int -> String\nclassify 0 = "zero"\nclassify n\n  | n < 0 = "negative"\n  | otherwise = "positive"\nclassify 0',
     expected: '"zero"\n',
   },
   {
     name: "mutual recursion",
-    cell: "isEven :: Int -> Bool\nisEven 0 = True\nisEven n = isOdd (n - 1)\nisOdd :: Int -> Bool\nisOdd 0 = False\nisOdd n = isEven (n - 1)\nisEven 10",
+    cell:
+      "isEven :: Int -> Bool\nisEven 0 = True\nisEven n = isOdd (n - 1)\nisOdd :: Int -> Bool\nisOdd 0 = False\nisOdd n = isEven (n - 1)\nisEven 10",
     expected: "True\n",
   },
   {
@@ -246,7 +265,8 @@ const kGhciCases: { name: string; cell: string; expected: string }[] = [
   },
   {
     name: "pragma between signature and equation",
-    cell: "square :: Int -> Int\n{-# INLINE square #-}\nsquare x = x * x\nsquare 5",
+    cell:
+      "square :: Int -> Int\n{-# INLINE square #-}\nsquare x = x * x\nsquare 5",
     expected: "25\n",
   },
   {
@@ -256,7 +276,8 @@ const kGhciCases: { name: string; cell: string; expected: string }[] = [
   },
   {
     name: "record updates are expressions",
-    cell: "data P = P { age :: Int } deriving Show\np = P 1\nprint p { age = 2 }\nprint p { age = 3 }",
+    cell:
+      "data P = P { age :: Int } deriving Show\np = P 1\nprint p { age = 2 }\nprint p { age = 3 }",
     expected: "P {age = 2}\nP {age = 3}\n",
   },
   {
@@ -266,12 +287,14 @@ const kGhciCases: { name: string; cell: string; expected: string }[] = [
   },
   {
     name: "forM_ with a let after a definition",
-    cell: "import Control.Monad (forM_)\nsquare :: Int -> Int\nsquare x = x * x\nforM_ [1 .. 3] $ \\i -> do\n  let s = square i\n  print s",
+    cell:
+      "import Control.Monad (forM_)\nsquare :: Int -> Int\nsquare x = x * x\nforM_ [1 .. 3] $ \\i -> do\n  let s = square i\n  print s",
     expected: "1\n4\n9\n",
   },
   {
     name: "case with guards after a definition",
-    cell: 'f :: Int -> Int\nf = (* 2)\nprint $ case f 3 of\n  n | n > 3 -> "big"\n    | otherwise -> "small"',
+    cell:
+      'f :: Int -> Int\nf = (* 2)\nprint $ case f 3 of\n  n | n > 3 -> "big"\n    | otherwise -> "small"',
     expected: '"big"\n',
   },
   {
@@ -294,13 +317,17 @@ for (const { name, cell, expected } of kGhciCases) {
   });
 }
 
-ghcTest("state carries between cells, and getLine cannot eat the script", async (dir) => {
-  const results = (await runGhci(["let x = 41", "name <- getLine", "x + 1"], dir, dir))
-    .map(([chunk]) => chunk);
-  assertEquals(results.map((r) => r.stdout), ["", "", "42\n"]);
-  assert(results[1].failed && results[1].stderr.includes("end of file"));
-  assert(!results[2].failed);
-});
+ghcTest(
+  "state carries between cells, and getLine cannot eat the script",
+  async (dir) => {
+    const results =
+      (await runGhci(["let x = 41", "name <- getLine", "x + 1"], dir, dir))
+        .map(([chunk]) => chunk);
+    assertEquals(results.map((r) => r.stdout), ["", "", "42\n"]);
+    assert(results[1].failed && results[1].stderr.includes("end of file"));
+    assert(!results[2].failed);
+  },
+);
 
 ghcTest("cells after :quit are reported as failed", async (dir) => {
   const results = (await runGhci(['"first"', ":quit", '"third"'], dir, dir))
@@ -321,20 +348,28 @@ ghcTest("output is split per chunk within a cell", async (dir) => {
     dir,
     dir,
   );
-  assertEquals(chunks.map((c) => c.code), ["xs = [1, 2, 3]", "sum xs", "head []", "map (* 2) xs"]);
+  assertEquals(chunks.map((c) => c.code), [
+    "xs = [1, 2, 3]",
+    "sum xs",
+    "head []",
+    "map (* 2) xs",
+  ]);
   assertEquals(chunks.map((c) => c.stdout), ["", "6\n", "", "[2,4,6]\n"]);
   assertEquals(chunks.map((c) => c.failed), [false, false, true, false]);
 });
 
-ghcTest("runghc shows the program as Main.hs and reports bare exit codes", async (dir) => {
-  const ok = await runRunghc('main = putStrLn "hi"', dir, dir);
-  assertEquals(ok, { stdout: "hi\n", stderr: "", failed: false });
-  const typeError = await runRunghc('main = putStrLn (1 + "a")', dir, dir);
-  assert(typeError.failed && typeError.stderr.startsWith("Main.hs:1:"));
-  const exit = await runRunghc(
-    "import System.Exit\nmain = exitWith (ExitFailure 2)",
-    dir,
-    dir,
-  );
-  assertEquals(exit.stderr, "runghc exited with code 2.\n");
-});
+ghcTest(
+  "runghc shows the program as Main.hs and reports bare exit codes",
+  async (dir) => {
+    const ok = await runRunghc('main = putStrLn "hi"', dir, dir);
+    assertEquals(ok, { stdout: "hi\n", stderr: "", failed: false });
+    const typeError = await runRunghc('main = putStrLn (1 + "a")', dir, dir);
+    assert(typeError.failed && typeError.stderr.startsWith("Main.hs:1:"));
+    const exit = await runRunghc(
+      "import System.Exit\nmain = exitWith (ExitFailure 2)",
+      dir,
+      dir,
+    );
+    assertEquals(exit.stderr, "runghc exited with code 2.\n");
+  },
+);

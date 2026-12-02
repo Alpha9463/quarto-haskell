@@ -185,7 +185,8 @@ async function execute(options: ExecuteOptions): Promise<ExecuteResult> {
     haskellCell.nbCell.execution_count = ++executionCount;
     haskellCell.nbCell.outputs = toOutputs(haskellCell, result, options);
     if (chunks && interleaves(haskellCell.cell, options)) {
-      const showWarnings = cellOption(haskellCell.cell, options, "warning", true) !== false;
+      const showWarnings =
+        cellOption(haskellCell.cell, options, "warning", true) !== false;
       const groups = interleave(chunks, showWarnings);
       if (groups.length > 1) {
         const split = splitCell(haskellCell, groups, options);
@@ -325,7 +326,11 @@ function toOutputs(
   }
   const outputs: JupyterOutput[] = [];
   if (result.stdout) {
-    outputs.push({ output_type: "stream", name: "stdout", text: result.stdout });
+    outputs.push({
+      output_type: "stream",
+      name: "stdout",
+      text: result.stdout,
+    });
   }
   if (result.stderr && result.failed) {
     outputs.push({
@@ -336,7 +341,11 @@ function toOutputs(
     });
   } else if (result.stderr) {
     // Compiler warnings: shown unless the cell sets `warning: false`.
-    outputs.push({ output_type: "stream", name: "stderr", text: result.stderr });
+    outputs.push({
+      output_type: "stream",
+      name: "stderr",
+      text: result.stderr,
+    });
   }
   return outputs;
 }
