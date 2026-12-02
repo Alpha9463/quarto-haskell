@@ -197,9 +197,21 @@ function ghciChunks(code) {
   }
   const lines = code.split("\n");
   return chunks.map(({ input }, i) => ({
-    code: lines.slice(i === 0 ? 0 : chunks[i].start, chunks[i + 1]?.start).join("\n").replace(/^\s*\n/, "").trimEnd(),
+    code: lines.slice(i === 0 ? 0 : chunks[i].start, chunks[i + 1]?.start).join("\n"),
     input
   }));
+}
+function interleave(chunks, showWarnings) {
+  const groups = [
+    []
+  ];
+  for (const chunk of chunks) {
+    groups[groups.length - 1].push(chunk);
+    if (chunk.stdout || chunk.failed || showWarnings && chunk.stderr) {
+      groups.push([]);
+    }
+  }
+  return groups.filter((group) => group.length > 0);
 }
 function block(text) {
   return text.includes("\n") ? `:{
@@ -408,12 +420,60 @@ async function execute(options) {
   const ghciResults = await runGhci(toRun.filter((c) => c.mode === "ghci").map((c) => c.cell.source.value), options.cwd, options.tempDir);
   let ghciIndex = 0;
   let executionCount = 0;
+  const pieces = /* @__PURE__ */ new Map();
+  const continuations = /* @__PURE__ */ new Map();
   for (const haskellCell of toRun) {
-    const result = haskellCell.mode === "ghci" ? joinChunks(ghciResults[ghciIndex++]) : await runRunghc(haskellCell.cell.source.value, options.cwd, options.tempDir);
+    const chunks2 = haskellCell.mode === "ghci" ? ghciResults[ghciIndex++] : void 0;
+    const result = chunks2 ? joinChunks(chunks2) : await runRunghc(haskellCell.cell.source.value, options.cwd, options.tempDir);
     haskellCell.nbCell.execution_count = ++executionCount;
     haskellCell.nbCell.outputs = toOutputs(haskellCell, result, options);
+    if (chunks2 && interleaves(haskellCell.cell, options)) {
+      const showWarnings = cellOption(haskellCell.cell, options, "warning", true) !== false;
+      const groups = interleave(chunks2, showWarnings);
+      if (groups.length > 1) {
+        const split = splitCell(haskellCell, groups, options);
+        pieces.set(haskellCell.nbCell, split.map((piece) => piece.cell));
+        split.slice(1).forEach(({ cell, firstLine }) => continuations.set(cell.id, firstLine));
+      }
+    }
   }
-  return await renderNotebook(nb, options);
+  nb.cells = nb.cells.flatMap((c) => pieces.get(c) ?? [
+    c
+  ]);
+  return await renderNotebook(nb, options, continuations);
+}
+function interleaves(cell, options) {
+  const option = (name, defaultValue) => cellOption(cell, options, name, defaultValue);
+  return option("results", "markup") !== "hold" && option("echo", true) === true && option("output", true) === true && option("output-location", void 0) === void 0 && typeof option("code-line-numbers", false) === "boolean" && cell.options?.["lst-label"] === void 0 && !quarto.format.isIpynbOutput(options.format.pandoc);
+}
+function splitCell(haskellCell, groups, options) {
+  const { cell, nbCell } = haskellCell;
+  let rawLine = 0;
+  let cellLeading = 0;
+  return groups.map((group, i) => {
+    const raw = group.map((chunk) => chunk.code).join("\n");
+    const leading = raw.match(/^(?:[ \t]*\n)*/)[0].split("\n").length - 1;
+    if (i === 0) cellLeading = leading;
+    const firstLine = rawLine + leading - cellLeading + 1;
+    rawLine += raw.split("\n").length;
+    const code = raw.split("\n").slice(leading).join("\n").trimEnd();
+    const cellOptions = Object.entries(cell.options ?? {}).filter(([key]) => i === 0 || !(key === "label" || key.endsWith("-cap")));
+    return {
+      cell: {
+        ...nbCell,
+        // Continuation ids never reach the page: their div is merged away.
+        id: i === 0 ? nbCell.id : `quarto-haskell-piece-${nbCell.execution_count}-${i}`,
+        source: [
+          // JSON is valid YAML, so option keys and values survive as they are.
+          ...cellOptions.map(([k, v]) => `--| ${JSON.stringify(k)}: ${JSON.stringify(v)}
+`),
+          ...nbLines(code)
+        ],
+        outputs: toOutputs(haskellCell, joinChunks(group), options)
+      },
+      firstLine
+    };
+  });
 }
 function joinChunks(chunks) {
   return {
@@ -426,7 +486,7 @@ function nbLines(text) {
   return text.split(/(?<=\n)/);
 }
 function cellOption(cell, options, name, defaultValue) {
-  return cell.options?.[name] ?? options.format.execute[name] ?? defaultValue;
+  return cell.options?.[name] ?? options.format.execute[name] ?? options.format.render[name] ?? defaultValue;
 }
 function cellMode(cell) {
   const mode = cell.options?.mode ?? "ghci";
@@ -473,7 +533,7 @@ Add \`--| error: true\` to the cell to show errors in the document.`);
   }
   return outputs;
 }
-async function renderNotebook(nb, options) {
+async function renderNotebook(nb, options, continuations) {
   const assets = quarto.jupyter.assets(options.target.input, options.format.pandoc.to);
   const result = await quarto.jupyter.toMarkdown(nb, {
     executeOptions: options,
@@ -488,9 +548,15 @@ async function renderNotebook(nb, options) {
     toPresentation: quarto.format.isPresentationOutput(options.format.pandoc),
     preserveCodeCellYaml: options.format.render["produce-source-notebook"] === true
   });
+  const cellsMd = [];
+  for (const { id, markdown: markdown2 } of result.cellOutputs) {
+    cellsMd.push(markdown2);
+    const firstLine = continuations.get(id);
+    if (firstLine !== void 0) mergeIntoPrevious(cellsMd, firstLine);
+  }
   const markdown = [
     result.notebookOutputs?.prefix ?? "",
-    ...result.cellOutputs.map((output) => output.markdown),
+    ...cellsMd,
     result.notebookOutputs?.suffix ?? ""
   ].join("");
   return {
@@ -502,6 +568,14 @@ async function renderNotebook(nb, options) {
     preserve: result.htmlPreserve,
     postProcess: !!result.htmlPreserve && Object.keys(result.htmlPreserve).length > 0
   };
+}
+function mergeIntoPrevious(cellsMd, firstLine) {
+  const closing = /\n:::\n+$/;
+  const opening = /^::: \{.*\}\n/;
+  const [prev, next] = cellsMd.slice(-2);
+  if (!closing.test(prev ?? "") || !opening.test(next)) return;
+  const body = next.replace(opening, "").replace(/^(`{3,} \{[^}\n]*\.cell-code[^}\n]*)\}/m, `$1 startFrom="${firstLine}"}`);
+  cellsMd.splice(-2, 2, prev.replace(closing, "\n\n") + body);
 }
 var haskell_default = haskellEngineDiscovery;
 export {

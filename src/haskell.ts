@@ -32,6 +32,7 @@ import type {
 import {
   type CellResult,
   type ChunkResult,
+  interleave,
   runGhci,
   runRunghc,
 } from "./ghc.ts";
@@ -165,19 +166,104 @@ async function execute(options: ExecuteOptions): Promise<ExecuteResult> {
   );
   let ghciIndex = 0;
   let executionCount = 0;
+  // Interleaved ghci cells become several notebook cells, one per piece of
+  // code with its output. After rendering, each piece after the first is
+  // merged back into the first one's `.cell` div; `continuations` maps those
+  // pieces' ids to the line number their code starts at.
+  const pieces = new Map<JupyterCell, JupyterCell[]>();
+  const continuations = new Map<string, number>();
   for (const haskellCell of toRun) {
-    const result = haskellCell.mode === "ghci"
-      ? joinChunks(ghciResults[ghciIndex++])
-      : await runRunghc(
-        haskellCell.cell.source.value,
-        options.cwd,
-        options.tempDir,
-      );
+    const chunks = haskellCell.mode === "ghci"
+      ? ghciResults[ghciIndex++]
+      : undefined;
+    const result = chunks ? joinChunks(chunks) : await runRunghc(
+      haskellCell.cell.source.value,
+      options.cwd,
+      options.tempDir,
+    );
     haskellCell.nbCell.execution_count = ++executionCount;
     haskellCell.nbCell.outputs = toOutputs(haskellCell, result, options);
+    if (chunks && interleaves(haskellCell.cell, options)) {
+      const showWarnings = cellOption(haskellCell.cell, options, "warning", true) !== false;
+      const groups = interleave(chunks, showWarnings);
+      if (groups.length > 1) {
+        const split = splitCell(haskellCell, groups, options);
+        pieces.set(haskellCell.nbCell, split.map((piece) => piece.cell));
+        split.slice(1).forEach(({ cell, firstLine }) =>
+          continuations.set(cell.id as string, firstLine)
+        );
+      }
+    }
   }
+  nb.cells = nb.cells.flatMap((c) => pieces.get(c) ?? [c]);
 
-  return await renderNotebook(nb, options);
+  return await renderNotebook(nb, options, continuations);
+}
+
+/**
+ * Should this ghci cell show each output under the code that produced it?
+ * Not when the cell asks for `results: hold`; when only code or only output is
+ * shown; for a code listing (one code block by definition); with a line
+ * highlight spec, which cannot be split across pieces; with `output-location`,
+ * which moves everything after the first code block; or in ipynb output, where
+ * a notebook cell holds only one block of code.
+ */
+function interleaves(cell: QuartoMdCell, options: ExecuteOptions): boolean {
+  const option = (name: string, defaultValue: unknown) =>
+    cellOption(cell, options, name, defaultValue);
+  return option("results", "markup") !== "hold" &&
+    option("echo", true) === true &&
+    option("output", true) === true &&
+    option("output-location", undefined) === undefined &&
+    typeof option("code-line-numbers", false) === "boolean" &&
+    cell.options?.["lst-label"] === undefined &&
+    !quarto.format.isIpynbOutput(options.format.pandoc);
+}
+
+/**
+ * One notebook cell per group of chunks, each carrying the cell's options
+ * (except the label and captions, which only the first may have), and the
+ * line number its code starts at.
+ */
+function splitCell(
+  haskellCell: HaskellCell,
+  groups: ChunkResult[][],
+  options: ExecuteOptions,
+): { cell: JupyterCell; firstLine: number }[] {
+  const { cell, nbCell } = haskellCell;
+  let rawLine = 0; // cell lines before this piece
+  let cellLeading = 0; // blank lines Quarto drops from the top of the cell
+  return groups.map((group, i) => {
+    const raw = group.map((chunk) => chunk.code).join("\n");
+    // Quarto drops blank lines around a code block; the line numbers must
+    // still match those of the whole cell, as shown with `results: hold`.
+    const leading = raw.match(/^(?:[ \t]*\n)*/)![0].split("\n").length - 1;
+    if (i === 0) cellLeading = leading;
+    const firstLine = rawLine + leading - cellLeading + 1;
+    rawLine += raw.split("\n").length;
+    const code = raw.split("\n").slice(leading).join("\n").trimEnd();
+    const cellOptions = Object.entries(cell.options ?? {}).filter(([key]) =>
+      i === 0 || !(key === "label" || key.endsWith("-cap"))
+    );
+    return {
+      cell: {
+        ...nbCell,
+        // Continuation ids never reach the page: their div is merged away.
+        id: i === 0
+          ? nbCell.id
+          : `quarto-haskell-piece-${nbCell.execution_count}-${i}`,
+        source: [
+          // JSON is valid YAML, so option keys and values survive as they are.
+          ...cellOptions.map(([k, v]) =>
+            `--| ${JSON.stringify(k)}: ${JSON.stringify(v)}\n`
+          ),
+          ...nbLines(code),
+        ],
+        outputs: toOutputs(haskellCell, joinChunks(group), options),
+      },
+      firstLine,
+    };
+  });
 }
 
 /** One cell's result from the results of its chunks. */
@@ -194,14 +280,18 @@ function nbLines(text: string): string[] {
   return text.split(/(?<=\n)/);
 }
 
-/** A cell option, falling back to the document's `execute:` options. */
+/**
+ * A cell option, falling back to the document's execution options, then its
+ * render options (where `code-line-numbers` and `output-location` live).
+ */
 function cellOption(
   cell: QuartoMdCell,
   options: ExecuteOptions,
   name: string,
   defaultValue: unknown,
 ): unknown {
-  return cell.options?.[name] ?? options.format.execute[name] ?? defaultValue;
+  return cell.options?.[name] ?? options.format.execute[name] ??
+    options.format.render[name] ?? defaultValue;
 }
 
 function cellMode(cell: QuartoMdCell): Mode {
@@ -254,6 +344,7 @@ function toOutputs(
 async function renderNotebook(
   nb: JupyterNotebook,
   options: ExecuteOptions,
+  continuations: Map<string, number>,
 ): Promise<ExecuteResult> {
   const assets = quarto.jupyter.assets(
     options.target.input,
@@ -274,11 +365,17 @@ async function renderNotebook(
       options.format.render["produce-source-notebook"] === true,
   });
 
+  const cellsMd: string[] = [];
+  for (const { id, markdown } of result.cellOutputs) {
+    cellsMd.push(markdown);
+    const firstLine = continuations.get(id);
+    if (firstLine !== undefined) mergeIntoPrevious(cellsMd, firstLine);
+  }
   // The prefix and suffix carry notebook-level output, such as the
   // kernelspec when rendering to ipynb.
   const markdown = [
     result.notebookOutputs?.prefix ?? "",
-    ...result.cellOutputs.map((output) => output.markdown),
+    ...cellsMd,
     result.notebookOutputs?.suffix ?? "",
   ].join("");
 
@@ -292,6 +389,25 @@ async function renderNotebook(
     postProcess: !!result.htmlPreserve &&
       Object.keys(result.htmlPreserve).length > 0,
   };
+}
+
+/**
+ * Move the last cell's contents into the `.cell` div before it, dropping the
+ * closing fence of the one and the opening fence of the other. If either is
+ * not shaped as expected, both are left as they are: the pieces then show as
+ * separate cells, with nothing lost. Numbered code continues from `firstLine`.
+ */
+function mergeIntoPrevious(cellsMd: string[], firstLine: number) {
+  const closing = /\n:::\n+$/;
+  const opening = /^::: \{.*\}\n/;
+  const [prev, next] = cellsMd.slice(-2);
+  if (!closing.test(prev ?? "") || !opening.test(next)) return;
+  // `startFrom` has no effect unless lines are numbered.
+  const body = next.replace(opening, "").replace(
+    /^(`{3,} \{[^}\n]*\.cell-code[^}\n]*)\}/m,
+    `$1 startFrom="${firstLine}"}`,
+  );
+  cellsMd.splice(-2, 2, prev.replace(closing, "\n\n") + body);
 }
 
 export default haskellEngineDiscovery;
